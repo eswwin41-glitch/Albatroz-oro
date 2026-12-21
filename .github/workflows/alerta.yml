@@ -1,0 +1,37 @@
+name: Alerta ALBATROZ oro
+
+on:
+  schedule:
+    - cron: "*/5 0-7 * * 1-5"
+    - cron: "*/5 13-20 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: albatroz-oro
+  cancel-in-progress: false
+
+jobs:
+  alerta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Revisar el oro
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+        run: python alerta_oro.py
+      - name: Guardar estado
+        run: |
+          git config user.name "albatroz-bot"
+          git config user.email "albatroz-bot@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -m "estado" && git push)
+  
