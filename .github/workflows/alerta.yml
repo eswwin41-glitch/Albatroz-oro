@@ -2,9 +2,14 @@ name: Alerta ALBATROZ oro
 
 on:
   schedule:
-    - cron: "*/5 0-7 * * 1-5"
-    - cron: "*/5 12-21 * * 1-5"
+    - cron: "*/5 0-7 * * 1-5"     # Asia (UTC)
+    - cron: "*/5 12-21 * * 1-5"   # New York (UTC)
   workflow_dispatch:
+    inputs:
+      probar:
+        description: "Mandar mensaje de prueba a Telegram"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -27,7 +32,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
-        run: python alerta_ny.py
+        run: python alerta_ny.py ${{ inputs.probar && '--test' || '' }}
       - name: Guardar estado
         run: |
           git config user.name "albatroz-bot"
