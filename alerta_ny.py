@@ -439,14 +439,24 @@ def actualizar_maj(state, now, key):
     """Tendencia mayor H1 + H4 (se recalcula una vez por hora: ahorra consultas a Twelve Data)."""
     hora = now.replace(minute=0, second=0, microsecond=0).isoformat()
     m = state.get("maj")
-    if m and m.get("hora") == hora:
+    if m and m.get("hora") == hora and m.get("v") == 2:
         return m
     try:
-        h1 = A.closed_only(A.fetch("XAU/USD", "1h", 1000, key), 60, now)
-        h4 = agregar_h4(h1)
+        h1 = A.closed_only(A.fetch("XAU/USD", "1h", 2000, key), 60, now)
+        try:
+            h4 = A.closed_only(A.fetch("XAU/USD", "4h", 1500, key), 240, now)
+            fuente4 = "4h directo"
+        except Exception as e4:
+            print("H4 directo fallo (%s); uso H1 agrupado" % str(e4)[:80])
+            h4 = agregar_h4(h1); fuente4 = "H1 agrupado"
         t1 = struct_run(h1, ALB["sw_len"])[-1][0]
         t4 = struct_run(h4, ALB["sw_len"])[-1][0]
-        m = dict(hora=hora, h1=t1, h4=t4, maj=(t1 if t1 == t4 else 0))
+        if t4 == 0 and fuente4 == "4h directo":
+            h4b = agregar_h4(h1); t4b = struct_run(h4b, ALB["sw_len"])[-1][0]
+            if t4b != 0:
+                t4 = t4b; fuente4 = "H1 agrupado"
+        print("Datos H1: %d velas | H4: %d velas (%s)" % (len(h1), len(h4), fuente4))
+        m = dict(v=2, hora=hora, h1=t1, h4=t4, maj=(t1 if t1 == t4 else 0))
         state["maj"] = m
     except Exception as e:
         print("H1/H4 error:", repr(e)[:150])
