@@ -13,7 +13,7 @@ Ademas avisa los setups OB + FVG + barrido (sesiones de Asia y New York).
 MOTOR DEL INDICADOR (ALBATROZ v8.0, mismos valores de fabrica): OB M15 y M5 (giros sensibles), zona premium/descuento,
   patrones de vela, SL en borde del OB, TP1 1.5R con cierre parcial 50% + break-even, TP final 3R, freno tras SL,
   2a entrada si la 1a ya esta en BE, contra-tendencia en zona fuerte, noticias 12:25-14:00 UTC. Se repite vela por vela
-  con las ultimas 1500 velas M5, asi sabe si ya hay una operacion abierta igual que el indicador.
+  con las ultimas 5000 velas M5 y M15 (los OB viejos siguen vigentes), asi sabe si ya hay una operacion abierta igual que el indicador.
 Tendencia mayor = H1 + H4 (se recalcula cada hora). Las cajas y las senales 1D la usan como filtro.
 Senales "1D" iguales a las del indicador ALBATROZ v8 (M5):
   - RECHAZO EN EL 50% del dia anterior (venia del otro lado, toca el 50% y confirma con una vela)
@@ -158,7 +158,8 @@ def analyze_caja(m5, m15, cfg, state, now, tr_override=None):
                     continue
                 dist = max(dist, cfg["sl_min"])
                 sl = price - d * dist
-                s.update(price=price, sl=sl, dist=dist, tp1=price + d * dist, tp=price + d * cfg["rr"] * dist,
+                s.update(price=price, sl=sl, dist=dist, r1=cfg["d1"]["tp1_r"], tp1=price + d * cfg["d1"]["tp1_r"] * dist,
+                         tp=price + d * cfg["rr"] * dist,
                          bh=bh, bl=bl, trend=tr, caja=caja["nombre"], label=caja["label"], clave=clave)
                 res.append(s)
     return res, tr
@@ -172,11 +173,11 @@ def msg_caja(s, now):
     return (
         "%s ALBATROZ ORO | CAJA %s: posible %s (%s)\n"
         "Caja %s - %s: %.2f - %.2f\n"
-        "Tendencia M15: %s\n"
+        "Tendencia mayor H1+H4: %s\n"
         "Confirmacion M5: %s\n"
         "Entrada aprox (mercado): %.2f\n"
         "SL: %.2f (%.2f USD)\n"
-        "Break even al llegar a %.2f (1R). Te aviso cuando llegue.\n"
+        "Break even al llegar a %.2f (%.1fR). Te aviso cuando llegue.\n"
         "%s"
         "TP final 3R: %.2f\n"
         "Hora Guatemala: %s\n\n"
@@ -184,7 +185,7 @@ def msg_caja(s, now):
         "Material educativo, no es asesoria financiera."
     ) % (ico, s["caja"], lado, forma, s["caja"], s["label"], s["bl"], s["bh"],
          "ALCISTA" if s["trend"] == 1 else "BAJISTA", s["pat"],
-         s["price"], s["sl"], s["dist"], s["tp1"], extra, s["tp"], gt.strftime("%H:%M"))
+         s["price"], s["sl"], s["dist"], s["tp1"], s["r1"], extra, s["tp"], gt.strftime("%H:%M"))
 
 # ------------------------------------------------------------------ SENALES 1D (rechazo 50% y barrido de ayer)
 def patron_full(O, H, L, C, atr, c):
@@ -747,8 +748,8 @@ def main():
             print("Mercado en pausa (22-23 UTC)."); return
     key = A.os.environ.get("TWELVEDATA_KEY", "")
     try:
-        m5 = A.closed_only(A.fetch("XAU/USD", "5min", 1500, key), 5, now)
-        m15 = A.closed_only(A.fetch("XAU/USD", "15min", 1000, key), 15, now)
+        m5 = A.closed_only(A.fetch("XAU/USD", "5min", 5000, key), 5, now)
+        m15 = A.closed_only(A.fetch("XAU/USD", "15min", 5000, key), 15, now)
     except Exception as e:
         print("Error datos:", e)
         last = state.get("last_error")
