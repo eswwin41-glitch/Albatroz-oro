@@ -52,6 +52,7 @@ CFGN.update(
     op_vence_h=24,              # una operacion sin resolver se da por vencida a las 24 h
     max_ops=5,                  # maximo de operaciones abiertas que se siguen
     max_alertas_dia=12,
+    ajuste_precio=0.0,          # USD que se suman a los precios de Twelve Data para igualarlos a tu grafico (ej. 1.2)
 )
 # Senales 1D (mismos valores de fabrica del ALBATROZ v8.0)
 D1 = dict(
@@ -467,7 +468,7 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
     """Repite el indicador vela por vela y devuelve los eventos (entradas, TP1, BE, SL, TP)."""
     n = len(m5)
     if n < 260 or len(m15) < 120:
-        return []
+        return [], None
     s5 = struct_run(m5, cfg["int_len"], cfg["atr_filt"])
     s15 = struct_run(m15, cfg["int_len"], cfg["atr_filt"])
     t15 = [c["t"] for c in m15]
@@ -611,7 +612,14 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
                 else: tr2 = T
                 ev.append(dict(tipo="entrada", t=t, T=T))
                 armB = armS = -1000
-    return ev
+        if i == n - 1:
+            px = c["c"]
+            diag = dict(t=t, close=px, tr=(tr is not None), tr2=(tr2 is not None), armB=i - armB, armS=i - armS,
+                        eqMid=eqMid, zoneB=zoneB, zoneS=zoneS, cdB=cdB, cdS=cdS, news=inNews,
+                        patB=pat_at(i, 1, a), patS=pat_at(i, -1, a), atr=a,
+                        obs=sorted([(o_["kind"].replace("OB ", ""), o_["bot"], o_["top"]) for o_ in obs
+                                    if o_["bot"] - 12 <= px <= o_["top"] + 12], key=lambda x: x[1]))
+    return ev, diag
 
 def _tid(T):
     return "%s:%d" % (T["t0"].isoformat(), T["dir"])
@@ -750,6 +758,11 @@ def main():
         return
     if not m5 or not m15:
         print("Sin velas."); return
+    adj = CFGN.get("ajuste_precio", 0.0)
+    if adj:
+        for lst in (m5, m15):
+            for c in lst:
+                c["o"] += adj; c["h"] += adj; c["l"] += adj; c["c"] += adj
     if now - m5[-1]["t"] > timedelta(minutes=CFGN["stale_min"]) and not force:
         print("Datos viejos: mercado cerrado o sin precios."); return
     maj_info = actualizar_maj(state, now, key)
@@ -760,9 +773,15 @@ def main():
         state["day"] = today; state["alerts_today"] = 0
     # 1) MOTOR DEL INDICADOR: OB M15 y M5 + zona + patron + SL borde OB + TP1/BE (se repite vela por vela)
     try:
-        evs = alb_replay(m5, m15, maj)
+        evs, dg = alb_replay(m5, m15, maj)
         n_env = alb_alertas(m5, evs, state, now)
         print("Motor ALBATROZ: %d evento(s) en el historial cargado, %d aviso(s) enviado(s)." % (len(evs), n_env))
+        if dg:
+            print("Motor estado (vela %s UTC, cierre %.2f): op_abierta=%s/%s | OB tocado hace B=%d S=%d velas | equilibrio %.2f "
+                  "| zona compra=%s venta=%s | freno compra=%s venta=%s | noticias=%s | patron compra=%s venta=%s"
+                  % (dg["t"].strftime("%H:%M"), dg["close"], dg["tr"], dg["tr2"], dg["armB"], dg["armS"], dg["eqMid"],
+                     dg["zoneB"], dg["zoneS"], dg["cdB"], dg["cdS"], dg["news"], dg["patB"], dg["patS"]))
+            print("OB cerca del precio: " + (" ; ".join("%s %.2f-%.2f" % o for o in dg["obs"]) or "ninguno"))
     except Exception as e:
         print("Motor ALBATROZ error:", repr(e)[:300])
     # seguimiento de las operaciones de cajas y 1D
