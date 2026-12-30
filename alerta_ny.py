@@ -98,6 +98,7 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
     tol = cfg["tol_atr"] * atr
     pat = A.pattern_ok(O, H, L, C, atr, cfg)
     if not pat:
+        print("  Caja %s: sin patron de vela en la ultima vela cerrada" % ("compra" if d == 1 else "venta"))
         return []
     buf = max(cfg["sl_colchon_atr"] * atr, cfg["sl_colchon_min"])
     out = []
@@ -106,6 +107,7 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
     if bi >= 2 and C[1] > Eh:
         sostiene = all(C[i] >= Eh - 0.5 * atr for i in range(1, bi + 1))
         retest = any(L[i] <= Eh + tol for i in range(1, min(bi - 1, cfg["caja_espera"]) + 1))
+        print("  Caja %s ruptura: sostiene=%s retesteo=%s" % ("compra" if d == 1 else "venta", sostiene, retest))
         if sostiene and retest:
             ext = min(L[i] for i in range(1, bi))
             out.append(dict(tipo="ruptura", sl_t=min(ext, Eh) - buf, objetivo=None))
@@ -115,6 +117,7 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
             volvio = any(C[j] > El for j in range(si, max(si - 2, 1) - 1, -1))
             dentro = El < C[1] < Eh
             sin_fuga = all(C[j] > El - 0.3 * atr for j in range(1, si))
+            print("  Caja %s barrido (hace %d velas): volvio=%s dentro=%s sin_fuga=%s" % ("compra" if d == 1 else "venta", si, volvio, dentro, sin_fuga))
             if volvio and dentro and sin_fuga:
                 ext = min(L[j] for j in range(1, si + 1))
                 out.append(dict(tipo="barrido", sl_t=ext - buf, objetivo=Eh))
@@ -142,12 +145,15 @@ def analyze_caja(m5, m15, cfg, state, now, tr_override=None):
         if not edges:
             continue
         bh, bl, n_post = edges
+        print("Caja %s: alto %.2f bajo %.2f (alto %.2f, ATR M5 %.2f) | velas despues de cerrar: %d | tendencia M15 %s" % (caja["nombre"], bh, bl, bh - bl, atr, n_post, tr))
         if bh - bl < cfg["caja_min_atr"] * atr:
+            print("  Caja muy chica, se ignora")
             continue
         day = now.astimezone(ZoneInfo(caja["tz"])).date().isoformat()
         hechas = state.get("caja_hechas", [])
         for d in (1, -1):
             if cfg["filtro_tendencia"] and d != tr:
+                print("  Caja %s: no coincide con la tendencia M15, se ignora" % ("compra" if d == 1 else "venta"))
                 continue
             for s in caja_signals(r5, d, atr, bh, bl, n_post, cfg):
                 clave = "%s:%s:%s:%d" % (caja["nombre"], day, s["tipo"], d)
