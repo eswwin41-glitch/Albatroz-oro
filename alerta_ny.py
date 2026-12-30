@@ -4,7 +4,7 @@ ALBATROZ ORO - CAJAS (NEW YORK + ASIA) + OB/FVG + SEGUIMIENTO  (alertas a Telegr
 Usa alerta_oro.py (debe estar en la misma carpeta). Solo AVISA, no opera.
 
 Cajas (rango de una hora o dos que despues se rompe):
-  NY   = 08:00 a 09:00 hora de New York (07:00 a 08:00 de Guatemala en invierno)
+  NY   = 07:00 a 08:00 hora de Guatemala (13:00-14:00 UTC, fija todo el ano, igual que el indicador)
   ASIA = 00:00 a 02:00 UTC (18:00 a 20:00 de Guatemala)
 Dos formas en cada caja, siempre con confirmacion en M5 (envolvente, martillo o rechazo con mecha):
   1) RUPTURA + RETESTEO: cierra fuera de la caja, vuelve a tocar el borde y confirma a favor de la ruptura.
@@ -28,6 +28,7 @@ SEGUIMIENTO: cada alerta queda como operacion abierta. El bot avisa cuando:
 No manda senales nuevas durante la ventana corta de noticias de las 8:30 NY.
 """
 import sys
+import time as _time
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import alerta_oro as A
@@ -38,8 +39,8 @@ CFGN.update(
     ny_et=(800, 1600),          # sesion New York (hora de NY)
     noticias_et=(820, 840),     # bloqueo corto: datos de las 8:30 NY
     cajas=[
-        dict(nombre="NY", tz="America/New_York", ini=800, fin=900, hasta=1200,
-             label="08:00-09:00 hora NY"),
+        dict(nombre="NY", tz="America/Guatemala", ini=700, fin=800, hasta=1100,
+             label="07:00-08:00 hora Guatemala"),
         dict(nombre="ASIA", tz="UTC", ini=0, fin=200, hasta=500,
              label="00:00-02:00 UTC = 18:00-20:00 Guatemala"),
     ],
@@ -52,6 +53,7 @@ CFGN.update(
     op_vence_h=24,              # una operacion sin resolver se da por vencida a las 24 h
     max_ops=5,                  # maximo de operaciones abiertas que se siguen
     max_alertas_dia=12,
+    espera_dato_s=60,           # segundos despues del cierre de la vela antes de pedir los datos (Twelve Data la corrige un poco)
     ajuste_precio=0.0,          # USD que se suman a los precios de Twelve Data para igualarlos a tu grafico (ej. 1.2)
 )
 # Senales 1D (mismos valores de fabrica del ALBATROZ v8.0)
@@ -92,13 +94,16 @@ def caja_edges(m5, now, caja):
         return None
     return max(c["h"] for c in box), min(c["l"] for c in box), len(post)
 
+_CAJA_LOG = [True]
+
 def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
     O, H, L, C = A.transform(r5, d)
     Eh, El = (bh, bl) if d == 1 else (-bl, -bh)      # bordes en el espacio "de compra"
     tol = cfg["tol_atr"] * atr
-    pat = A.pattern_ok(O, H, L, C, atr, cfg)
+    pat = patron_full(O, H, L, C, atr, D1)
     if not pat:
-        print("  Caja %s: sin patron de vela en la ultima vela cerrada" % ("compra" if d == 1 else "venta"))
+        if _CAJA_LOG[0]:
+            print("  Caja %s: sin patron de vela en la ultima vela cerrada" % ("compra" if d == 1 else "venta"))
         return []
     buf = max(cfg["sl_colchon_atr"] * atr, cfg["sl_colchon_min"])
     out = []
@@ -107,7 +112,8 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
     if bi >= 2 and C[1] > Eh:
         sostiene = all(C[i] >= Eh - 0.5 * atr for i in range(1, bi + 1))
         retest = any(L[i] <= Eh + tol for i in range(1, min(bi - 1, cfg["caja_espera"]) + 1))
-        print("  Caja %s ruptura: sostiene=%s retesteo=%s" % ("compra" if d == 1 else "venta", sostiene, retest))
+        if _CAJA_LOG[0]:
+            print("  Caja %s ruptura: sostiene=%s retesteo=%s" % ("compra" if d == 1 else "venta", sostiene, retest))
         if sostiene and retest:
             ext = min(L[i] for i in range(1, bi))
             out.append(dict(tipo="ruptura", sl_t=min(ext, Eh) - buf, objetivo=None))
@@ -117,7 +123,8 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
             volvio = any(C[j] > El for j in range(si, max(si - 2, 1) - 1, -1))
             dentro = El < C[1] < Eh
             sin_fuga = all(C[j] > El - 0.3 * atr for j in range(1, si))
-            print("  Caja %s barrido (hace %d velas): volvio=%s dentro=%s sin_fuga=%s" % ("compra" if d == 1 else "venta", si, volvio, dentro, sin_fuga))
+            if _CAJA_LOG[0]:
+                print("  Caja %s barrido (hace %d velas): volvio=%s dentro=%s sin_fuga=%s" % ("compra" if d == 1 else "venta", si, volvio, dentro, sin_fuga))
             if volvio and dentro and sin_fuga:
                 ext = min(L[j] for j in range(1, si + 1))
                 out.append(dict(tipo="barrido", sl_t=ext - buf, objetivo=Eh))
@@ -129,45 +136,63 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
     return out
 
 def analyze_caja(m5, m15, cfg, state, now, tr_override=None):
-    """Devuelve (lista de senales, tendencia M15)."""
+    """Devuelve (lista de senales, tendencia M15). Revisa las 2 ultimas velas cerradas (como el motor de OB)."""
     if len(m5) < 250 or len(m15) < 100:
         return [], 0
     r15 = [m15[-1]] + m15[::-1]
     tr = A.m15_trend(r15, cfg, A.calc_ema([c["c"] for c in m15], cfg["ema"]))
     if tr_override is not None:
         tr = tr_override
-    r5 = [m5[-1]] + m5[::-1]
-    atr = A.calc_atr(m5)
-    price = m5[-1]["c"]
     res = []
-    for caja in cfg["cajas"]:
-        edges = caja_edges(m5, now, caja)
-        if not edges:
-            continue
-        bh, bl, n_post = edges
-        print("Caja %s: alto %.2f bajo %.2f (alto %.2f, ATR M5 %.2f) | velas despues de cerrar: %d | tendencia M15 %s" % (caja["nombre"], bh, bl, bh - bl, atr, n_post, tr))
-        if bh - bl < cfg["caja_min_atr"] * atr:
-            print("  Caja muy chica, se ignora")
-            continue
-        day = now.astimezone(ZoneInfo(caja["tz"])).date().isoformat()
-        hechas = state.get("caja_hechas", [])
-        for d in (1, -1):
-            if cfg["filtro_tendencia"] and d != tr:
-                print("  Caja %s: no coincide con la tendencia M15, se ignora" % ("compra" if d == 1 else "venta"))
+    vistas = set()
+    atr_all = atr_rma(m5, 14)          # ATR(14) con media RMA, igual que ta.atr del indicador
+    for shift in (0, 1):
+        m5s = m5[:len(m5) - shift] if shift else m5
+        _CAJA_LOG[0] = (shift == 0)
+        r5 = [m5s[-1]] + m5s[::-1]
+        atr = atr_all[len(m5s) - 1]
+        price = m5s[-1]["c"]
+        for caja in cfg["cajas"]:
+            edges = caja_edges(m5s, now, caja)
+            if not edges:
                 continue
-            for s in caja_signals(r5, d, atr, bh, bl, n_post, cfg):
-                clave = "%s:%s:%s:%d" % (caja["nombre"], day, s["tipo"], d)
-                if clave in hechas:
+            bh, bl, n_post = edges
+            if shift == 0:
+                print("Caja %s: alto %.2f bajo %.2f (alto %.2f, ATR M5 %.2f) | velas despues de cerrar: %d | tendencia M15 %s" % (caja["nombre"], bh, bl, bh - bl, atr, n_post, tr))
+            if bh - bl < cfg["caja_min_atr"] * atr:
+                if shift == 0:
+                    print("  Caja muy chica, se ignora")
+                continue
+            day = now.astimezone(ZoneInfo(caja["tz"])).date().isoformat()
+            hechas = state.get("caja_hechas", [])
+            for d in (1, -1):
+                if cfg["filtro_tendencia"] and d != tr:
+                    if shift == 0:
+                        print("  Caja %s: no coincide con la tendencia M15, se ignora" % ("compra" if d == 1 else "venta"))
                     continue
-                dist = abs(price - s["sl"])
-                if dist > cfg["sl_max_caja"]:
-                    continue
-                dist = max(dist, cfg["sl_min"])
-                sl = price - d * dist
-                s.update(price=price, sl=sl, dist=dist, r1=cfg["d1"]["tp1_r"], tp1=price + d * cfg["d1"]["tp1_r"] * dist,
-                         tp=price + d * cfg["rr"] * dist,
-                         bh=bh, bl=bl, trend=tr, caja=caja["nombre"], label=caja["label"], clave=clave)
-                res.append(s)
+                for s in caja_signals(r5, d, atr, bh, bl, n_post, cfg):
+                    clave = "%s:%s:%s:%d" % (caja["nombre"], day, s["tipo"], d)
+                    if clave in hechas or clave in vistas:
+                        continue
+                    dist = abs(price - s["sl"])
+                    if dist > cfg["sl_max_caja"]:
+                        continue
+                    dist = max(dist, cfg["sl_min"])
+                    sl = price - d * dist
+                    tp1 = price + d * cfg["d1"]["tp1_r"] * dist
+                    if shift == 1:
+                        u = m5[-1]      # la vela cerrada mas reciente: la senal no debe estar vencida
+                        if (d == 1 and (u["l"] <= sl or u["h"] >= tp1)) or (d == -1 and (u["h"] >= sl or u["l"] <= tp1)):
+                            print("  Caja: senal de la vela anterior ya vencida (SL o TP1 tocado), no se avisa")
+                            vistas.add(clave)
+                            continue
+                        print("  Caja: senal detectada en la vela anterior (%s)" % clave)
+                    vistas.add(clave)
+                    s.update(price=price, sl=sl, dist=dist, r1=cfg["d1"]["tp1_r"], tp1=tp1,
+                             tp=price + d * cfg["rr"] * dist,
+                             bh=bh, bl=bl, trend=tr, caja=caja["nombre"], label=caja["label"], clave=clave)
+                    res.append(s)
+    _CAJA_LOG[0] = True
     return res, tr
 
 def msg_caja(s, now):
@@ -269,6 +294,7 @@ def analyze_d1(m5, m15, cfg, state, now, maj_info):
     info.update(maj=maj, h1=h1, h4=h4)
     vistas = st.setdefault("vistas", [])
     out = []
+    atr_all = atr_rma(m5, 14)          # ATR(14) con media RMA, igual que ta.atr del indicador
     for k in (2, 1):
         base = m5[:len(m5) - (k - 1)]
         if len(base) < 120:
@@ -280,7 +306,7 @@ def analyze_d1(m5, m15, cfg, state, now, maj_info):
         if c["noticias"][0] <= hm < c["noticias"][1]:
             continue
         r5 = [base[-1]] + base[::-1]
-        atr = A.calc_atr(base)
+        atr = atr_all[len(base) - 1]
         price = base[-1]["c"]
         buf = max(0.3 * atr, 0.5)
         for d in (1, -1):
@@ -755,9 +781,15 @@ def main():
     if not force:
         if now.weekday() >= 5:
             print("Fin de semana: mercado cerrado."); return
-        if now.hour >= 22:
-            print("Mercado en pausa (22-23 UTC)."); return
+        if now.hour == 22 or (now.weekday() == 4 and now.hour >= 22):
+            print("Mercado en pausa (22-23 UTC) o cerrado por el fin de semana."); return
     key = A.os.environ.get("TWELVEDATA_KEY", "")
+    if not force:
+        seg = (now.minute % 5) * 60 + now.second
+        if seg < CFGN["espera_dato_s"]:
+            print("Espero %d s para que Twelve Data asiente la vela recien cerrada." % (CFGN["espera_dato_s"] - seg))
+            _time.sleep(CFGN["espera_dato_s"] - seg)
+            now = datetime.now(timezone.utc)
     try:
         m5 = A.closed_only(A.fetch("XAU/USD", "5min", 5000, key), 5, now)
         m15 = A.closed_only(A.fetch("XAU/USD", "15min", 5000, key), 15, now)
@@ -777,6 +809,17 @@ def main():
                 c["o"] += adj; c["h"] += adj; c["l"] += adj; c["c"] += adj
     if now - m5[-1]["t"] > timedelta(minutes=CFGN["stale_min"]) and not force:
         print("Datos viejos: mercado cerrado o sin precios."); return
+    # diagnostico: ¿cambio la ultima vela que vimos en la corrida anterior? (si cambia, el aviso salio con datos provisionales)
+    ant = state.get("ult_vela")
+    if ant:
+        ta_ = datetime.fromisoformat(ant["t"])
+        nv = next((c for c in reversed(m5[-6:]) if c["t"] == ta_), None)
+        if nv:
+            dif = [("cierre", ant["c"], nv["c"]), ("alto", ant["h"], nv["h"]), ("bajo", ant["l"], nv["l"])]
+            cam = ["%s %.2f->%.2f" % (n_, a_, b_) for n_, a_, b_ in dif if abs(a_ - b_) > 0.005]
+            print("Revision de la vela %s UTC (vista antes): %s" % (ta_.strftime("%H:%M"), ("CAMBIO: " + ", ".join(cam)) if cam else "sin cambios"))
+    u_ = m5[-1]
+    state["ult_vela"] = dict(t=u_["t"].isoformat(), o=u_["o"], h=u_["h"], l=u_["l"], c=u_["c"])
     maj_info = actualizar_maj(state, now, key)
     maj = maj_info["maj"]
     print("Tendencia mayor H1+H4: %s (H1 %s, H4 %s)" % (maj, maj_info.get("h1"), maj_info.get("h4")))
