@@ -474,7 +474,7 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
     s15 = struct_run(m15, cfg["int_len"], cfg["atr_filt"])
     t15 = [c["t"] for c in m15]
     atr = atr_rma(m5, 14)
-    obs = []; l1 = l2 = l3 = l4 = None
+    obs = []; oblog = []; l1 = l2 = l3 = l4 = None
     top = bot = None
     armB = armS = -1000; armBLvl = armSLvl = None; armBStrong = armSStrong = False
     lastBrkDir = 0; lastBrkBar = -1000
@@ -482,12 +482,14 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
     tr = tr2 = None; ev = []
 
     def add(t_, b_, bull, kind):
-        obs.append(dict(top=t_, bot=b_, bull=bull, kind=kind))
+        _o = dict(top=t_, bot=b_, bull=bull, kind=kind, t0=t, x=None)
+        obs.append(_o); oblog.append(_o)
         cnt = 0
         for q in range(len(obs) - 1, -1, -1):
             if obs[q]["kind"] == kind:
                 cnt += 1
                 if cnt > cfg["max_ob"]:
+                    obs[q]["x"] = "limite " + t.strftime("%H:%M")
                     del obs[q]
 
     def manage(T, i, c):
@@ -545,6 +547,7 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
         for q in range(len(obs) - 1, -1, -1):
             ob = obs[q]
             if (ob["bull"] and c["l"] < ob["bot"]) or ((not ob["bull"]) and c["h"] > ob["top"]):
+                ob["x"] = "rota " + t.strftime("%H:%M")
                 del obs[q]
             elif c["l"] <= ob["top"] and c["h"] >= ob["bot"]:
                 if ob["bull"]:
@@ -619,7 +622,9 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
                         eqMid=eqMid, zoneB=zoneB, zoneS=zoneS, cdB=cdB, cdS=cdS, news=inNews,
                         patB=pat_at(i, 1, a), patS=pat_at(i, -1, a), atr=a,
                         obs=sorted([(o_["kind"].replace("OB ", ""), o_["bot"], o_["top"]) for o_ in obs
-                                    if o_["bot"] - 12 <= px <= o_["top"] + 12], key=lambda x: x[1]))
+                                    if o_["bot"] - 12 <= px <= o_["top"] + 12], key=lambda x: x[1]),
+                        oblog=[(o_["t0"].strftime("%d %H:%M"), o_["kind"].replace("OB ", ""), o_["bot"], o_["top"], o_["x"] or "viva")
+                               for o_ in oblog[-14:]])
     return ev, diag
 
 def _tid(T):
@@ -783,6 +788,9 @@ def main():
                   % (dg["t"].strftime("%H:%M"), dg["close"], dg["tr"], dg["tr2"], dg["armB"], dg["armS"], dg["eqMid"],
                      dg["zoneB"], dg["zoneS"], dg["cdB"], dg["cdS"], dg["news"], dg["patB"], dg["patS"]))
             print("OB cerca del precio: " + (" ; ".join("%s %.2f-%.2f" % o for o in dg["obs"]) or "ninguno"))
+            print("Ultimos OB creados (hora UTC, tipo, rango, estado):")
+            for o_ in dg["oblog"]:
+                print("  %s | %s | %.2f-%.2f | %s" % o_)
     except Exception as e:
         print("Motor ALBATROZ error:", repr(e)[:300])
     # seguimiento de las operaciones de cajas y 1D
