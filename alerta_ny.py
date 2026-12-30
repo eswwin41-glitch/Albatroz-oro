@@ -659,6 +659,27 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
                                for o_ in oblog[-14:]])
     return ev, diag
 
+def diag_eventos(m5, m15, evs):
+    """Diagnostico: dice que vela de Twelve Data disparo cada evento de las ultimas 24 h (TP1, BE, SL, TP) y si el M15 lo confirma."""
+    por_t = {c["t"]: c for c in m5}
+    por_15 = {c["t"]: c for c in m15}
+    desde = m5[-1]["t"] - timedelta(hours=24)
+    pausa = [c for c in m5 if c["t"] >= desde and c["t"].astimezone(NY).hour == 17]
+    print("Diagnostico: velas M5 dentro de la pausa diaria (17:00-18:00 NY) en las ultimas 24 h: %d" % len(pausa))
+    for c in pausa[:3]:
+        print("  vela en pausa %s UTC  O %.2f H %.2f L %.2f C %.2f" % (c["t"].strftime("%H:%M"), c["o"], c["h"], c["l"], c["c"]))
+    for e in sorted(evs, key=lambda x: x["t"]):
+        if e["t"] < desde:
+            continue
+        c = por_t.get(e["t"]); T = e["T"]
+        if not c:
+            continue
+        c15 = por_15.get(e["t"] - timedelta(minutes=e["t"].minute % 15))
+        t15 = ("M15 H %.2f L %.2f" % (c15["h"], c15["l"])) if c15 else "M15 sin dato"
+        print("  evento %s UTC %-7s %s entrada %.2f SL %.2f TP1 %.2f | vela M5 O %.2f H %.2f L %.2f C %.2f | %s"
+              % (e["t"].strftime("%H:%M"), e["tipo"], "compra" if T["dir"] == 1 else "venta", T["entry"], T["sl"], T["tp1"],
+                 c["o"], c["h"], c["l"], c["c"], t15))
+
 def _tid(T):
     return "%s:%d" % (T["t0"].isoformat(), T["dir"])
 
@@ -831,6 +852,7 @@ def main():
         evs, dg = alb_replay(m5, m15, maj)
         n_env = alb_alertas(m5, evs, state, now)
         print("Motor ALBATROZ: %d evento(s) en el historial cargado, %d aviso(s) enviado(s)." % (len(evs), n_env))
+        diag_eventos(m5, m15, evs)
         if dg:
             print("Motor estado (vela %s UTC, cierre %.2f): op_abierta=%s/%s | OB tocado hace B=%d S=%d velas | equilibrio %.2f "
                   "| zona compra=%s venta=%s | freno compra=%s venta=%s | noticias=%s | patron compra=%s venta=%s"
