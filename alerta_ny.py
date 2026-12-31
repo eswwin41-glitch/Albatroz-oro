@@ -844,11 +844,16 @@ def main():
         print("Sin velas."); return
     # Twelve Data entrega velas con precios inventados dentro de la pausa diaria del oro (17:00-18:00 NY):
     # esas velas disparaban TP1/BE falsos. Se descartan (el mercado esta cerrado; MT5 no las tiene).
+    # La primera vela despues de la pausa (18:00 NY) tambien viene contaminada: trae la apertura y el maximo/minimo
+    # de la pausa (ej. 23:00 UTC: O 3537.36 H 3546.00 L 3521.13 cuando el mercado real estaba en ~3526). Tambien se descarta.
+    def _mala(c, mins):
+        tn = c["t"].astimezone(NY)
+        return tn.hour == 17 or (tn.hour == 18 and tn.minute < mins)
     n_antes = len(m5)
-    m5 = [c for c in m5 if c["t"].astimezone(NY).hour != 17]
-    m15 = [c for c in m15 if c["t"].astimezone(NY).hour != 17]
+    m5 = [c for c in m5 if not _mala(c, 5)]
+    m15 = [c for c in m15 if not _mala(c, 15)]
     if n_antes != len(m5):
-        print("Filtro de pausa: descarte %d velas M5 de la hora de pausa (17:00-18:00 NY)." % (n_antes - len(m5)))
+        print("Filtro de pausa: descarte %d velas M5 de la pausa y de la primera vela tras reabrir (17:00-18:05 NY)." % (n_antes - len(m5)))
     if not m5 or not m15:
         print("Sin velas."); return
     adj = CFGN.get("ajuste_precio", 0.0)
