@@ -100,7 +100,7 @@ def caja_signals(r5, d, atr, bh, bl, n_post, cfg):
     O, H, L, C = A.transform(r5, d)
     Eh, El = (bh, bl) if d == 1 else (-bl, -bh)      # bordes en el espacio "de compra"
     tol = cfg["tol_atr"] * atr
-    pat = patron_full(O, H, L, C, atr, D1)
+    pat = patron_full(O, H, L, C, atr, D1, d)
     if not pat:
         if _CAJA_LOG[0]:
             print("  Caja %s: sin patron de vela en la ultima vela cerrada" % ("compra" if d == 1 else "venta"))
@@ -219,7 +219,7 @@ def msg_caja(s, now):
          s["price"], s["sl"], s["dist"], s["tp1"], s["r1"], extra, s["tp"], gt.strftime("%H:%M"))
 
 # ------------------------------------------------------------------ SENALES 1D (rechazo 50% y barrido de ayer)
-def patron_full(O, H, L, C, atr, c):
+def _patron_base(O, H, L, C, atr, c):
     """Patrones del ALBATROZ en 'espacio de compra' (indice 1 = ultima vela cerrada). Devuelve nombre o None."""
     mb = c["cuerpo_min_atr"] * atr
     body = abs(C[1] - O[1]); cr = H[1] - L[1]
@@ -252,6 +252,25 @@ def patron_full(O, H, L, C, atr, c):
     if C[1] > O[1] and body >= mb and pos >= c["martillo_cierre"] and lowW >= 0.35 * cr:
         return "Rechazo con mecha"
     return None
+
+_NOMBRE_VENTA = {
+    "Envolvente": "Envolvente bajista",
+    "Martillo / pin bar": "Estrella fugaz / pin bar",
+    "Estrella de la manana": "Estrella de la tarde",
+    "Ruptura falsa de barra interior": "Ruptura falsa de barra interior",
+    "Barra interior": "Barra interior (ruptura bajista)",
+    "Pinza": "Pinza (techo)",
+    "Doji libelula": "Doji lapida",
+    "Harami": "Harami bajista",
+    "Rechazo con mecha": "Rechazo con mecha arriba",
+}
+
+def patron_full(O, H, L, C, atr, c, d=1):
+    """Igual que _patron_base, pero con el nombre en el sentido real: en ventas el espacio esta en espejo."""
+    p = _patron_base(O, H, L, C, atr, c)
+    if p and d == -1:
+        return _NOMBRE_VENTA.get(p, p)
+    return p
 
 def _local(t):
     """Hora de NY menos 17h: el 'dia' de los futuros/oro empieza a las 17:00 NY."""
@@ -315,7 +334,7 @@ def analyze_d1(m5, m15, cfg, state, now, maj_info):
             if c["tendencia"] and maj != d:
                 continue
             O, H, L, C = A.transform(r5, d)
-            pat = patron_full(O, H, L, C, atr, c)
+            pat = patron_full(O, H, L, C, atr, c, d)
             if not pat:
                 continue
             m_ = mid * d
@@ -556,7 +575,7 @@ def alb_replay(m5, m15, maj, cfg=ALB, p=D1):
         else:
             O = [0] + [-k["o"] for k in ks]; H = [0] + [-k["l"] for k in ks]
             L = [0] + [-k["h"] for k in ks]; C = [0] + [-k["c"] for k in ks]
-        return patron_full(O, H, L, C, a, p)
+        return patron_full(O, H, L, C, a, p, d)
 
     for i in range(n):
         c = m5[i]; t = c["t"]; a = atr[i] or 0.0
@@ -821,6 +840,15 @@ def main():
             A.telegram("⚠️ ALBATROZ ORO: no pude bajar los datos (%s). Revisa la clave de Twelve Data." % str(e)[:120])
             state["last_error"] = now.isoformat(); A.save_state(state)
         return
+    if not m5 or not m15:
+        print("Sin velas."); return
+    # Twelve Data entrega velas con precios inventados dentro de la pausa diaria del oro (17:00-18:00 NY):
+    # esas velas disparaban TP1/BE falsos. Se descartan (el mercado esta cerrado; MT5 no las tiene).
+    n_antes = len(m5)
+    m5 = [c for c in m5 if c["t"].astimezone(NY).hour != 17]
+    m15 = [c for c in m15 if c["t"].astimezone(NY).hour != 17]
+    if n_antes != len(m5):
+        print("Filtro de pausa: descarte %d velas M5 de la hora de pausa (17:00-18:00 NY)." % (n_antes - len(m5)))
     if not m5 or not m15:
         print("Sin velas."); return
     adj = CFGN.get("ajuste_precio", 0.0)
